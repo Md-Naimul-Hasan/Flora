@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import router
+from app.api.voice_routes import voice_router
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.core.security import SecurityHeadersMiddleware, is_auth_configured
@@ -34,18 +35,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
+        expose_headers=[
+            "X-Flora-Voice",
+            "X-Flora-Language",
+            "X-Flora-Voice-Provider",
+            "Retry-After",
+        ],
     )
     app.add_middleware(SecurityHeadersMiddleware, is_production=is_prod)
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
-        # Never leak stack traces or internal secrets to callers.
         return JSONResponse(
             status_code=500,
             content={"detail": "Internal server error."},
         )
 
     app.include_router(router)
+    app.include_router(voice_router)
     return app
 
 

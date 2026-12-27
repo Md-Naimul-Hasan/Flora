@@ -42,6 +42,29 @@ class Settings(BaseSettings):
         default=30.0, ge=5.0, le=120.0, alias="LLM_TIMEOUT_SECONDS"
     )
 
+    stt_provider: Literal["mock", "browser", "openai_compatible"] = Field(
+        default="browser", alias="STT_PROVIDER"
+    )
+    stt_api_key: str = Field(default="", alias="STT_API_KEY")
+    stt_model: str = Field(default="", alias="STT_MODEL")
+    stt_base_url: str = Field(default="", alias="STT_BASE_URL")
+    stt_max_audio_bytes: int = Field(
+        default=5 * 1024 * 1024,
+        ge=1024,
+        le=15 * 1024 * 1024,
+        alias="STT_MAX_AUDIO_BYTES",
+    )
+
+    tts_provider: Literal["mock", "edge"] = Field(default="edge", alias="TTS_PROVIDER")
+    tts_voice_en: str = Field(default="en-US-AriaNeural", alias="TTS_VOICE_EN")
+    tts_voice_bn: str = Field(default="bn-BD-NabanitaNeural", alias="TTS_VOICE_BN")
+    tts_rate: str = Field(default="+0%", alias="TTS_RATE")
+    tts_pitch: str = Field(default="+2Hz", alias="TTS_PITCH")
+    tts_max_chars: int = Field(default=1200, ge=50, le=4000, alias="TTS_MAX_CHARS")
+    voice_timeout_seconds: float = Field(
+        default=25.0, ge=5.0, le=60.0, alias="VOICE_TIMEOUT_SECONDS"
+    )
+
     enable_system_commands: bool = Field(
         default=False, alias="ENABLE_SYSTEM_COMMANDS"
     )
@@ -53,7 +76,6 @@ class Settings(BaseSettings):
             for item in self.allowed_origins_raw.split(",")
             if item.strip()
         ]
-        # Never allow wildcard origins in CORS policy
         return [origin for origin in origins if origin != "*"]
 
 
