@@ -5,7 +5,12 @@ from app.voice.stt_providers import (
     MockSTTProvider,
     OpenAICompatibleSTTProvider,
 )
-from app.voice.tts_providers import EdgeTTSProvider, MockTTSProvider
+from app.voice.tts_providers import (
+    EdgeTTSProvider,
+    ElevenLabsTTSProvider,
+    MockTTSProvider,
+    OpenAICompatibleTTSProvider,
+)
 
 
 def create_tts_provider(settings: Settings) -> BaseTTSProvider:
@@ -21,6 +26,25 @@ def create_tts_provider(settings: Settings) -> BaseTTSProvider:
             rate=settings.tts_rate,
             pitch=settings.tts_pitch,
             timeout_seconds=settings.voice_timeout_seconds,
+        )
+    if settings.tts_provider == "elevenlabs":
+        return ElevenLabsTTSProvider(
+            api_key=settings.tts_api_key,
+            model=settings.tts_model,
+            voice_en=settings.tts_voice_en,
+            voice_bn=settings.tts_voice_bn,
+            timeout_seconds=settings.voice_timeout_seconds,
+            base_url=settings.tts_base_url,
+        )
+    if settings.tts_provider == "openai_compatible":
+        return OpenAICompatibleTTSProvider(
+            api_key=settings.tts_api_key,
+            model=settings.tts_model,
+            base_url=settings.tts_base_url,
+            voice_en=settings.tts_voice_en,
+            voice_bn=settings.tts_voice_bn,
+            timeout_seconds=settings.voice_timeout_seconds,
+            speed=settings.tts_speed,
         )
     raise VoiceError("Unsupported TTS_PROVIDER configured.", status_code=400)
 

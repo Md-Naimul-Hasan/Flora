@@ -55,11 +55,17 @@ class Settings(BaseSettings):
         alias="STT_MAX_AUDIO_BYTES",
     )
 
-    tts_provider: Literal["mock", "edge"] = Field(default="edge", alias="TTS_PROVIDER")
+    tts_provider: Literal["mock", "edge", "elevenlabs", "openai_compatible"] = Field(
+        default="edge", alias="TTS_PROVIDER"
+    )
     tts_voice_en: str = Field(default="en-US-AriaNeural", alias="TTS_VOICE_EN")
     tts_voice_bn: str = Field(default="bn-BD-NabanitaNeural", alias="TTS_VOICE_BN")
     tts_rate: str = Field(default="+0%", alias="TTS_RATE")
     tts_pitch: str = Field(default="+2Hz", alias="TTS_PITCH")
+    tts_api_key: str = Field(default="", alias="TTS_API_KEY")
+    tts_model: str = Field(default="", alias="TTS_MODEL")
+    tts_base_url: str = Field(default="", alias="TTS_BASE_URL")
+    tts_speed: float = Field(default=1.0, ge=0.25, le=4.0, alias="TTS_SPEED")
     tts_max_chars: int = Field(default=1200, ge=50, le=4000, alias="TTS_MAX_CHARS")
     voice_timeout_seconds: float = Field(
         default=25.0, ge=5.0, le=60.0, alias="VOICE_TIMEOUT_SECONDS"
