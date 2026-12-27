@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:* http://localhost:* https:; base-uri 'none'; form-action 'none';"
+    />
+    <meta name="theme-color" content="#0b1224" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Flora" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/public/icon.svg" />
+    <link rel="apple-touch-icon" href="/public/icon-192.png" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <title>Flora AI Assistant</title>
+  </head>
+  <body>
+    <div id="toast" class="toast" role="alert" hidden></div>
+
+    <main id="pairing-view" class="pairing-view">
+      <section class="pair-card" aria-labelledby="pair-title">
+        <div class="mini-orb" aria-hidden="true"></div>
+        <h1 id="pair-title">Connect to Flora</h1>
+        <p class="pair-subtitle">
+          Enter your self-hosted Flora server URL and private auth token to unlock voice control.
+        </p>
+
+        <form id="pair-form" class="pair-form" novalidate>
+          <label class="field">
+            <span>Backend URL</span>
+            <input
+              id="backend-url"
+              type="url"
+              inputmode="url"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="http://127.0.0.1:8000"
+              value="http://127.0.0.1:8000"
+              required
+            />
+          </label>
+
+          <label class="field">
+            <span>Auth Token</span>
+            <div class="token-row">
+              <input
+                id="auth-token"
+                type="password"
+                autocomplete="off"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="Paste FLORA_AUTH_TOKEN"
+                required
+              />
+              <button id="toggle-token" type="button" class="icon-btn" aria-label="Show token">
+                Show
+              </button>
+            </div>
+          </label>
+
+          <label class="field">
+            <span>Your Name (Optional)</span>
+            <input
+              id="user-name"
+              type="text"
+              maxlength="40"
+              autocomplete="given-name"
+              placeholder="Naimul"
+            />
+          </label>
+
+          <label class="check-row">
+            <input id="remember-device" type="checkbox" />
+            <span>Remember token on this trusted device only (uses localStorage)</span>
+          </label>
+
+          <p id="pair-error" class="form-error" role="alert" hidden></p>
+
+          <button id="pair-submit" type="submit" class="primary-btn">
+            Pair &amp; Launch Flora
+          </button>
+        </form>
+
+        <p id="pair-hint" class="pair-hint">
+          Default stays in session memory and clears when the tab closes. Mobile remote access requires HTTPS.
+        </p>
+      </section>
+    </main>
+
+    <div id="app-view" class="app-view" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+          <div>
+            <div class="brand-name">Flora</div>
+            <div id="connection-label" class="connection-label">Connected</div>
+          </div>
+        </div>
+        <button id="disconnect-btn" type="button" class="ghost-btn">Disconnect</button>
+      </header>
+
+      <section class="orb-stage" aria-live="polite">
+        <button
+          id="orb-button"
+          type="button"
+          class="flora-orb"
+          data-state="idle"
+          aria-label="Tap to speak to Flora"
+        >
+          <span class="orb-ring" aria-hidden="true"></span>
+          <span class="orb-core" aria-hidden="true"></span>
+        </button>
+
+        <p id="orb-status-text" class="orb-status-text">Tap the orb to talk</p>
+        <p id="orb-sub-text" class="orb-sub-text">Ready for Bangla, Banglish, or English</p>
+
+        <div class="controls-row">
+          <div id="lang-group" class="lang-group" role="group" aria-label="Voice language">
+            <button type="button" class="lang-btn is-active" data-lang="auto">Auto</button>
+            <button type="button" class="lang-btn" data-lang="bn">বাংলা</button>
+            <button type="button" class="lang-btn" data-lang="en">EN</button>
+          </div>
+          <button id="stop-audio-btn" type="button" class="ghost-btn" hidden>Stop</button>
+        </div>
+
+        <span id="stt-mode-badge" class="mode-badge">Mode: detecting...</span>
+      </section>
+
+      <section id="messages" class="messages" aria-label="Conversation transcript"></section>
+
+      <form id="chat-form" class="chat-bar" autocomplete="off">
+        <input
+          id="chat-input"
+          type="text"
+          maxlength="4000"
+          placeholder="Message Flora (Bangla, Banglish, or English)..."
+          aria-label="Message Flora"
+        />
+        <button id="send-btn" type="submit" class="primary-btn send-btn">Send</button>
+      </form>
+    </div>
+
+    <script type="module" src="/src/app.js"></script>
+  </body>
+</html>
