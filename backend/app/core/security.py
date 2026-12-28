@@ -41,8 +41,27 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+PLACEHOLDER_TOKEN_PREFIXES = (
+    "replace-with",
+    "replace_with",
+    "change-me",
+    "change_me",
+    "changeme",
+    "change-this",
+    "your-",
+    "your_",
+    "example-",
+)
+
+
 def is_auth_configured(settings: Settings) -> bool:
-    return len(settings.flora_auth_token.strip()) >= MIN_TOKEN_LENGTH
+    token = settings.flora_auth_token.strip()
+    if len(token) < MIN_TOKEN_LENGTH:
+        return False
+    lower = token.lower()
+    if "placeholder" in lower or lower.startswith(PLACEHOLDER_TOKEN_PREFIXES):
+        return False
+    return True
 
 
 def get_session_store(request: Request) -> SessionStore:

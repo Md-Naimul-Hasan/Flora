@@ -81,6 +81,18 @@ def safe_calculate(expression: str) -> int | float:
     cleaned = expression.strip()
     if not cleaned:
         raise PluginError("Calculator expression cannot be blank.", status_code=400)
+    paren_depth = 0
+    for ch in cleaned:
+        if ch == "(":
+            paren_depth += 1
+            if paren_depth > MAX_DEPTH:
+                raise PluginError("Expression nesting is too deep.", status_code=400)
+        elif ch == ")":
+            paren_depth -= 1
+            if paren_depth < 0:
+                raise PluginError("Invalid arithmetic expression.", status_code=400)
+    if paren_depth != 0:
+        raise PluginError("Invalid arithmetic expression.", status_code=400)
     try:
         tree = ast.parse(cleaned, mode="eval")
     except (SyntaxError, RecursionError, ValueError) as exc:
