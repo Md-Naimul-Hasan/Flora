@@ -2,15 +2,21 @@ import {
   FloraApiError,
   checkHealth,
   fetchVoiceConfig,
+  getSessionInfo,
+  logoutSession,
   normalizeBackendUrl,
+  pairDevice,
+  refreshSession,
   sendChat,
   sendVoiceTalk,
   synthesizeSpeech,
 } from "./api.js";
 
-const STORAGE_KEY = "flora_session_v1";
+const STORAGE_KEY = "flora_session_v2";
+const LEGACY_STORAGE_KEY = "flora_session_v1";
 const MAX_HISTORY = 20;
 const MAX_RECORD_MS = 45000;
+const MAX_TIMER_MS = 2147483000;
 const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 const el = {
@@ -43,6 +49,10 @@ const el = {
 const state = {
   baseUrl: "",
   token: "",
+  sessionId: "",
+  expiresAtMs: 0,
+  sessionTtlMs: 0,
+  rememberDevice: false,
   userName: "",
   lang: "auto",
   voiceConfig: null,
@@ -50,6 +60,9 @@ const state = {
   orbState: "idle",
   busy: false,
   interactionId: 0,
+  authGeneration: 0,
+  refreshTimer: null,
+  refreshPromise: null,
   toastTimer: null,
   currentAudio: null,
   currentAudioUrl: null,
@@ -77,6 +90,13 @@ function setPairError(message) {
   }
   el.pairError.textContent = message;
   el.pairError.hidden = false;
+}
+
+function clearTokenInput() {
+  el.authToken.value = "";
+  el.authToken.type = "password";
+  el.toggleToken.textContent = "Show";
+  el.toggleToken.setAttribute("aria-label", "Show token");
 }
 
 function setOrbState(next, statusText, subText) {
@@ -114,10 +134,30 @@ function pushHistory(role, content) {
   }
 }
 
+function deriveDeviceLabel(userName) {
+  const ua = navigator.userAgent || "";
+  let platform = "Web";
+  if (/Android/i.test(ua)) platform = "Android";
+  else if (/iPhone|iPad|iPod/i.test(ua)) platform = "iOS";
+  else if (/Windows/i.test(ua)) platform = "Windows";
+  else if (/Mac/i.test(ua)) platform = "Mac";
+  else if (/Linux/i.test(ua)) platform = "Linux";
+  const label = userName ? `Flora PWA (${platform}, ${userName})` : `Flora PWA (${platform})`;
+  return label.slice(0, 60);
+}
+
+function clearLegacySession() {
+  sessionStorage.removeItem(LEGACY_STORAGE_KEY);
+  localStorage.removeItem(LEGACY_STORAGE_KEY);
+}
+
 function saveSession(remember) {
   const data = JSON.stringify({
     baseUrl: state.baseUrl,
-    token: state.token,
+    sessionToken: state.token,
+    sessionId: state.sessionId,
+    expiresAtMs: state.expiresAtMs,
+    sessionTtlMs: state.sessionTtlMs,
     userName: state.userName,
   });
   sessionStorage.setItem(STORAGE_KEY, data);
@@ -129,12 +169,18 @@ function saveSession(remember) {
 }
 
 function loadSavedSession() {
-  const raw = sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY);
+  clearLegacySession();
+  const fromSession = sessionStorage.getItem(STORAGE_KEY);
+  const fromLocal = localStorage.getItem(STORAGE_KEY);
+  const raw = fromSession || fromLocal;
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
-    if (!parsed?.baseUrl || !parsed?.token) return null;
-    return parsed;
+    if (!parsed?.baseUrl || !parsed?.sessionToken) return null;
+    return {
+      ...parsed,
+      remember: Boolean(fromLocal),
+    };
   } catch {
     return null;
   }
@@ -143,6 +189,112 @@ function loadSavedSession() {
 function clearSavedSession() {
   sessionStorage.removeItem(STORAGE_KEY);
   localStorage.removeItem(STORAGE_KEY);
+  clearLegacySession();
+}
+
+function getRefreshBufferMs(ttlMs) {
+  return Math.min(5 * 60 * 1000, Math.max(10000, Math.floor(ttlMs * 0.2)));
+}
+
+function shouldRefreshNow() {
+  if (!state.token || !state.expiresAtMs) return false;
+  return Date.now() >= state.expiresAtMs - getRefreshBufferMs(state.sessionTtlMs);
+}
+
+function updateConnectionLabel() {
+  if (!state.baseUrl) return;
+  const host = new URL(state.baseUrl).host;
+  const mins = Math.max(1, Math.round((state.expiresAtMs - Date.now()) / 60000));
+  const ttlLabel = mins >= 60 ? `${Math.round(mins / 60)}h` : `${mins}m`;
+  el.connectionLabel.textContent = `${host} · Session ${ttlLabel}`;
+}
+
+function scheduleSessionRefresh() {
+  clearTimeout(state.refreshTimer);
+  state.refreshTimer = null;
+  if (!state.token || !state.expiresAtMs) return;
+
+  const bufferMs = getRefreshBufferMs(state.sessionTtlMs);
+  const delayMs = Math.min(
+    Math.max(0, state.expiresAtMs - Date.now() - bufferMs),
+    MAX_TIMER_MS
+  );
+  const gen = state.authGeneration;
+  state.refreshTimer = setTimeout(() => {
+    if (gen === state.authGeneration) {
+      refreshActiveSession().catch(() => {});
+    }
+  }, delayMs);
+}
+
+function applySession(session, ttlOverrideMs = 0) {
+  const expiresInMs = Math.max(1000, Number(session.expires_in) * 1000);
+  state.token = session.access_token;
+  state.sessionId = session.session_id || state.sessionId;
+  state.expiresAtMs = Date.now() + expiresInMs;
+  state.sessionTtlMs = Math.max(ttlOverrideMs || 0, expiresInMs);
+  saveSession(state.rememberDevice);
+  updateConnectionLabel();
+  scheduleSessionRefresh();
+}
+
+async function refreshActiveSession() {
+  if (state.refreshPromise) return state.refreshPromise;
+  const gen = state.authGeneration;
+  const baseUrl = state.baseUrl;
+  const oldToken = state.token;
+  if (!baseUrl || !oldToken) return null;
+
+  const promise = (async () => {
+    try {
+      const next = await refreshSession(baseUrl, oldToken);
+      if (gen !== state.authGeneration) {
+        logoutSession(baseUrl, next.access_token).catch(() => {});
+        return null;
+      }
+      applySession(next);
+      return next.access_token;
+    } catch (err) {
+      if (gen !== state.authGeneration) return null;
+      if (err?.status === 401) {
+        showToast("Session expired. Please pair again.");
+        disconnect({ notifyServer: false, pairMessage: "Session expired. Please pair again." });
+        return null;
+      }
+      const remainingMs = state.expiresAtMs - Date.now();
+      if (remainingMs <= 0) {
+        disconnect({
+          notifyServer: false,
+          pairMessage: "Session expired while offline. Please pair again.",
+        });
+        return null;
+      }
+      const retryMs = Math.min(30000, Math.max(5000, Math.floor(remainingMs / 2)));
+      clearTimeout(state.refreshTimer);
+      state.refreshTimer = setTimeout(() => {
+        if (gen === state.authGeneration) {
+          refreshActiveSession().catch(() => {});
+        }
+      }, retryMs);
+      if (remainingMs <= 60000) {
+        showToast("Could not refresh session yet; retrying shortly.");
+      }
+      return state.token;
+    } finally {
+      if (state.refreshPromise === promise) {
+        state.refreshPromise = null;
+      }
+    }
+  })();
+
+  state.refreshPromise = promise;
+  return promise;
+}
+
+async function ensureFreshSession() {
+  if (state.refreshPromise) return state.refreshPromise;
+  if (shouldRefreshNow()) return refreshActiveSession();
+  return state.token || null;
 }
 
 function stopAudioPlayback() {
@@ -252,8 +404,7 @@ function handleApiError(err, tokenId) {
   const message = err?.message || "Something went wrong.";
   if (err?.status === 401) {
     showToast(`${message} Please pair again.`);
-    disconnect();
-    setPairError(message);
+    disconnect({ notifyServer: false, pairMessage: message });
     return;
   }
   setOrbState("error", "Request failed", message);
@@ -279,7 +430,10 @@ async function handleTextSubmit(text) {
   setOrbState("thinking", "Flora is thinking...", "Generating reply");
 
   try {
-    const chat = await sendChat(state.baseUrl, state.token, {
+    const activeToken = await ensureFreshSession();
+    if (!activeToken || tokenId !== state.interactionId) return;
+
+    const chat = await sendChat(state.baseUrl, activeToken, {
       message: clean,
       history: priorHistory,
       userName: state.userName,
@@ -297,12 +451,18 @@ async function handleTextSubmit(text) {
 
     setOrbState("thinking", "Preparing voice...", "Synthesizing audio");
     try {
-      const audio = await synthesizeSpeech(state.baseUrl, state.token, {
+      const ttsToken = await ensureFreshSession();
+      if (!ttsToken || tokenId !== state.interactionId) return;
+      const audio = await synthesizeSpeech(state.baseUrl, ttsToken, {
         text: ttsText,
         language: state.lang,
       });
       await playAudioBlob(audio.blob, tokenId, audio.voice);
     } catch (ttsErr) {
+      if (ttsErr?.status === 401) {
+        handleApiError(ttsErr, tokenId);
+        return;
+      }
       if (tokenId === state.interactionId) {
         showToast(ttsErr?.message || "Reply shown as text (voice unavailable).");
         resetOrbIdle();
@@ -406,7 +566,10 @@ async function uploadRecordedAudio(blob) {
   setOrbState("thinking", "Processing voice...", "Transcribing and replying");
 
   try {
-    const result = await sendVoiceTalk(state.baseUrl, state.token, {
+    const activeToken = await ensureFreshSession();
+    if (!activeToken || tokenId !== state.interactionId) return;
+
+    const result = await sendVoiceTalk(state.baseUrl, activeToken, {
       audioBlob: blob,
       language: state.lang,
       userName: state.userName,
@@ -500,19 +663,15 @@ function handleOrbClick() {
   }
 }
 
-async function enterApp(baseUrl, token, userName, remember) {
-  await checkHealth(baseUrl);
-  const voiceConfig = await fetchVoiceConfig(baseUrl, token);
-
+function enterAppView({ baseUrl, session, ttlMs, userName, remember, voiceConfig }) {
   state.baseUrl = baseUrl;
-  state.token = token;
   state.userName = userName;
+  state.rememberDevice = remember;
   state.voiceConfig = voiceConfig;
   state.history = [];
-  saveSession(remember);
+  applySession(session, ttlMs);
 
   el.messages.textContent = "";
-  el.connectionLabel.textContent = new URL(baseUrl).host;
   updateModeBadge();
   resetOrbIdle();
 
@@ -523,24 +682,139 @@ async function enterApp(baseUrl, token, userName, remember) {
   const greeting = userName
     ? `Hi ${userName}! I am Flora. Tap the orb to talk or type below.`
     : "Hi! I am Flora. Tap the orb to talk or type below.";
-  appendMessage("flora", greeting, "ready");
+  appendMessage("flora", greeting, "session active");
 }
 
-function disconnect() {
+async function pairAndEnter(baseUrl, masterToken, userName, remember) {
+  const gen = ++state.authGeneration;
+  await checkHealth(baseUrl);
+  const session = await pairDevice(baseUrl, masterToken, {
+    deviceLabel: deriveDeviceLabel(userName),
+  });
+  if (gen !== state.authGeneration) {
+    logoutSession(baseUrl, session.access_token).catch(() => {});
+    return;
+  }
+  clearTokenInput();
+
+  let voiceConfig;
+  try {
+    voiceConfig = await fetchVoiceConfig(baseUrl, session.access_token);
+  } catch (err) {
+    logoutSession(baseUrl, session.access_token).catch(() => {});
+    throw err;
+  }
+  if (gen !== state.authGeneration) {
+    logoutSession(baseUrl, session.access_token).catch(() => {});
+    return;
+  }
+
+  enterAppView({
+    baseUrl,
+    session,
+    ttlMs: Number(session.expires_in) * 1000,
+    userName,
+    remember,
+    voiceConfig,
+  });
+}
+
+async function restoreSavedSession(saved) {
+  const gen = ++state.authGeneration;
+  let baseUrl;
+  try {
+    baseUrl = normalizeBackendUrl(saved.baseUrl);
+  } catch {
+    clearSavedSession();
+    return;
+  }
+
+  try {
+    await checkHealth(baseUrl);
+    const info = await getSessionInfo(baseUrl, saved.sessionToken);
+    if (gen !== state.authGeneration) return;
+    if (info.auth_type !== "session" || !Number.isFinite(Number(info.expires_in))) {
+      clearSavedSession();
+      return;
+    }
+
+    let activeToken = saved.sessionToken;
+    let sessionId = info.session_id || saved.sessionId || "";
+    let expiresIn = Number(info.expires_in);
+    const ttlMs = Math.max(Number(saved.sessionTtlMs) || 0, expiresIn * 1000);
+
+    if (expiresIn * 1000 <= getRefreshBufferMs(ttlMs)) {
+      const refreshed = await refreshSession(baseUrl, activeToken);
+      if (gen !== state.authGeneration) {
+        logoutSession(baseUrl, refreshed.access_token).catch(() => {});
+        return;
+      }
+      activeToken = refreshed.access_token;
+      sessionId = refreshed.session_id;
+      expiresIn = Number(refreshed.expires_in);
+    }
+
+    const voiceConfig = await fetchVoiceConfig(baseUrl, activeToken);
+    if (gen !== state.authGeneration) return;
+
+    enterAppView({
+      baseUrl,
+      session: {
+        access_token: activeToken,
+        session_id: sessionId,
+        expires_in: expiresIn,
+      },
+      ttlMs: Math.max(ttlMs, expiresIn * 1000),
+      userName: saved.userName || "",
+      remember: saved.remember,
+      voiceConfig,
+    });
+  } catch {
+    if (gen !== state.authGeneration) return;
+    clearSavedSession();
+    el.appView.hidden = true;
+    el.pairingView.hidden = false;
+  }
+}
+
+function disconnect({ notifyServer = true, pairMessage = "" } = {}) {
+  const prevBaseUrl = state.baseUrl;
+  const prevToken = state.token;
+
+  state.authGeneration += 1;
   state.interactionId += 1;
+  clearTimeout(state.refreshTimer);
+  state.refreshTimer = null;
+  state.refreshPromise = null;
+
   stopAudioPlayback();
   stopActiveCapture();
   clearSavedSession();
+
+  state.baseUrl = "";
   state.token = "";
+  state.sessionId = "";
+  state.expiresAtMs = 0;
+  state.sessionTtlMs = 0;
+  state.rememberDevice = false;
   state.voiceConfig = null;
   state.history = [];
   state.busy = false;
   el.sendBtn.disabled = false;
   el.messages.textContent = "";
-  el.authToken.value = "";
+  clearTokenInput();
   el.appView.hidden = true;
   el.pairingView.hidden = false;
+  setPairError(pairMessage);
   resetOrbIdle();
+
+  if (notifyServer && prevBaseUrl && prevToken) {
+    logoutSession(prevBaseUrl, prevToken).catch((err) => {
+      if (err?.status !== 401) {
+        showToast("Signed out locally (server could not confirm revoke).");
+      }
+    });
+  }
 }
 
 el.toggleToken.addEventListener("click", () => {
@@ -561,26 +835,26 @@ el.pairForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  const token = el.authToken.value.trim();
-  if (token.length < 16) {
+  const masterToken = el.authToken.value.trim();
+  if (masterToken.length < 16) {
     setPairError("Auth token must be at least 16 characters long.");
     return;
   }
   const userName = el.userName.value.trim().slice(0, 40);
   el.pairSubmit.disabled = true;
-  el.pairSubmit.textContent = "Connecting...";
+  el.pairSubmit.textContent = "Pairing...";
 
   try {
-    await enterApp(baseUrl, token, userName, el.rememberDevice.checked);
+    await pairAndEnter(baseUrl, masterToken, userName, el.rememberDevice.checked);
   } catch (err) {
-    setPairError(err?.message || "Failed to connect to Flora.");
+    setPairError(err?.message || "Failed to pair with Flora.");
   } finally {
     el.pairSubmit.disabled = false;
     el.pairSubmit.textContent = "Pair & Launch Flora";
   }
 });
 
-el.disconnectBtn.addEventListener("click", disconnect);
+el.disconnectBtn.addEventListener("click", () => disconnect());
 el.orbButton.addEventListener("click", handleOrbClick);
 el.stopAudioBtn.addEventListener("click", () => {
   state.interactionId += 1;
@@ -605,6 +879,12 @@ el.chatForm.addEventListener("submit", (event) => {
   handleTextSubmit(value);
 });
 
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && state.token && shouldRefreshNow()) {
+    refreshActiveSession().catch(() => {});
+  }
+});
+
 if ("serviceWorker" in navigator) {
   const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname);
   if (window.location.protocol === "https:" || isLocal) {
@@ -618,12 +898,6 @@ const saved = loadSavedSession();
 if (saved) {
   el.backendUrl.value = saved.baseUrl;
   el.userName.value = saved.userName || "";
-  el.rememberDevice.checked = Boolean(localStorage.getItem(STORAGE_KEY));
-  enterApp(saved.baseUrl, saved.token, saved.userName || "", el.rememberDevice.checked).catch(
-    () => {
-      clearSavedSession();
-      el.appView.hidden = true;
-      el.pairingView.hidden = false;
-    }
-  );
+  el.rememberDevice.checked = saved.remember;
+  restoreSavedSession(saved);
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = "flora-shell-v1";
+const CACHE_NAME = "flora-shell-v2";
 const SHELL_ASSETS = [
   "/",
   "/index.html",

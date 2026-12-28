@@ -86,8 +86,78 @@ function authHeaders(token, extra = {}) {
   return { Authorization: `Bearer ${token}`, ...extra };
 }
 
+function validateSessionPayload(data) {
+  if (
+    typeof data?.access_token !== "string" ||
+    !data.access_token ||
+    !Number.isFinite(Number(data?.expires_in)) ||
+    Number(data.expires_in) <= 0
+  ) {
+    throw new FloraApiError("Server returned an invalid session response.");
+  }
+  return data;
+}
+
 export async function checkHealth(baseUrl) {
   const res = await fetchWithTimeout(`${baseUrl}/health`, { method: "GET" }, 10000);
+  if (!res.ok) {
+    throw new FloraApiError(await parseErrorDetail(res), res.status);
+  }
+  return res.json();
+}
+
+export async function pairDevice(baseUrl, masterToken, { deviceLabel } = {}) {
+  const res = await fetchWithTimeout(
+    `${baseUrl}/api/v1/auth/pair`,
+    {
+      method: "POST",
+      headers: authHeaders(masterToken, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ device_label: deviceLabel || "Paired device" }),
+    },
+    10000
+  );
+  if (res.status === 404) {
+    throw new FloraApiError(
+      "Pairing endpoint not found (HTTP 404). Restart the Flora backend with the updated auth code.",
+      404
+    );
+  }
+  if (!res.ok) {
+    throw new FloraApiError(await parseErrorDetail(res), res.status);
+  }
+  return validateSessionPayload(await res.json());
+}
+
+export async function getSessionInfo(baseUrl, sessionToken) {
+  const res = await fetchWithTimeout(
+    `${baseUrl}/api/v1/auth/session`,
+    { method: "GET", headers: authHeaders(sessionToken) },
+    10000
+  );
+  if (!res.ok) {
+    throw new FloraApiError(await parseErrorDetail(res), res.status);
+  }
+  return res.json();
+}
+
+export async function refreshSession(baseUrl, sessionToken) {
+  const res = await fetchWithTimeout(
+    `${baseUrl}/api/v1/auth/refresh`,
+    { method: "POST", headers: authHeaders(sessionToken) },
+    10000
+  );
+  if (!res.ok) {
+    throw new FloraApiError(await parseErrorDetail(res), res.status);
+  }
+  return validateSessionPayload(await res.json());
+}
+
+export async function logoutSession(baseUrl, sessionToken) {
+  const res = await fetchWithTimeout(
+    `${baseUrl}/api/v1/auth/logout`,
+    { method: "POST", headers: authHeaders(sessionToken) },
+    8000
+  );
   if (!res.ok) {
     throw new FloraApiError(await parseErrorDetail(res), res.status);
   }
