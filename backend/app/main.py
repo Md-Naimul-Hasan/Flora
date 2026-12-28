@@ -2,11 +2,13 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.auth_routes import PairRateLimiter, auth_router
 from app.api.routes import router
 from app.api.voice_routes import voice_router
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.core.security import SecurityHeadersMiddleware, is_auth_configured
+from app.core.sessions import SessionStore
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -28,6 +30,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.settings = cfg
     app.state.rate_limiter = SlidingWindowRateLimiter(max_keys=1000)
+    app.state.pair_rate_limiter = PairRateLimiter(max_keys=1000)
+    app.state.session_store = SessionStore(
+        default_ttl_seconds=cfg.session_ttl_minutes * 60,
+        max_sessions=cfg.session_max_active,
+    )
 
     app.add_middleware(
         CORSMiddleware,
@@ -51,6 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={"detail": "Internal server error."},
         )
 
+    app.include_router(auth_router)
     app.include_router(router)
     app.include_router(voice_router)
     return app

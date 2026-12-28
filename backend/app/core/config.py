@@ -32,6 +32,19 @@ class Settings(BaseSettings):
         default=30, ge=1, le=600, alias="RATE_LIMIT_PER_MINUTE"
     )
 
+    session_ttl_minutes: int = Field(
+        default=360, ge=1, le=10080, alias="SESSION_TTL_MINUTES"
+    )
+    session_max_active: int = Field(
+        default=25, ge=1, le=200, alias="SESSION_MAX_ACTIVE"
+    )
+    pair_rate_limit_per_minute: int = Field(
+        default=10, ge=1, le=60, alias="PAIR_RATE_LIMIT_PER_MINUTE"
+    )
+    allow_static_token_auth: bool = Field(
+        default=True, alias="ALLOW_STATIC_TOKEN_AUTH"
+    )
+
     llm_provider: Literal["mock", "gemini", "openai_compatible", "ollama"] = Field(
         default="mock", alias="LLM_PROVIDER"
     )
